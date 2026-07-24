@@ -39,24 +39,30 @@ def parse_purl(purl: str) -> tuple[str, dict[str, list[str]]]:
 def extract_snapshot(debug_log: Path) -> dict[str, object]:
     decoder = json.JSONDecoder()
     snapshots: list[dict[str, object]] = []
+    normalized_lines = []
 
     for line in debug_log.read_text(encoding="utf-8", errors="replace").splitlines():
-        start = line.find("{")
-        while start != -1:
-            try:
-                value, _ = decoder.raw_decode(line[start:])
-            except json.JSONDecodeError:
-                start = line.find("{", start + 1)
-                continue
+        if line.startswith("[DEBUG] "):
+            line = line[len("[DEBUG] ") :]
+        normalized_lines.append(line)
 
-            if (
-                isinstance(value, dict)
-                and isinstance(value.get("detector"), dict)
-                and value["detector"].get("name") == "vcpkg"
-                and "manifests" in value
-            ):
-                snapshots.append(value)
-            start = line.find("{", start + 1)
+    normalized_log = "\n".join(normalized_lines)
+    start = normalized_log.find("{")
+    while start != -1:
+        try:
+            value, end = decoder.raw_decode(normalized_log[start:])
+        except json.JSONDecodeError:
+            start = normalized_log.find("{", start + 1)
+            continue
+
+        if (
+            isinstance(value, dict)
+            and isinstance(value.get("detector"), dict)
+            and value["detector"].get("name") == "vcpkg"
+            and "manifests" in value
+        ):
+            snapshots.append(value)
+        start = normalized_log.find("{", start + end)
 
     unique_snapshots = {
         json.dumps(snapshot, sort_keys=True): snapshot for snapshot in snapshots
