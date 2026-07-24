@@ -1,0 +1,7 @@
+.cache/
+evidence/
+vcpkg/
+vcpkg-tool/
+vcpkg-tool-build/
+vcpkg_installed/
+*.log

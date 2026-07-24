@@ -1,0 +1,9 @@
+{
+  "name": "vcpkg-component-data-test",
+  "version-string": "0.0.1",
+  "builtin-baseline": "5397c5c9f17bb08fc29d1e7d79433e05704a6b29",
+  "dependencies": [
+    "fmt",
+    "libpng"
+  ]
+}

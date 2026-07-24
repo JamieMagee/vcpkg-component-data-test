@@ -1,0 +1,97 @@
+name: component-data
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  VCPKG_DISABLE_METRICS: "1"
+  VCPKG_FEATURE_FLAGS: dependencygraph
+  VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+  VCPKG_SCRIPTS_SHA: 5397c5c9f17bb08fc29d1e7d79433e05704a6b29
+  VCPKG_TOOL_SHA: 4b3657b2874c98b2e3e4cccf48bf10dd9c052532
+
+jobs:
+  component-data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out fixture
+        uses: actions/checkout@v4
+
+      - name: Check out vcpkg scripts
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/vcpkg
+          ref: ${{ env.VCPKG_SCRIPTS_SHA }}
+          path: vcpkg
+
+      - name: Restore vcpkg-tool executable
+        id: tool-cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/vcpkg-tool/vcpkg
+          key: vcpkg-tool-${{ runner.os }}-${{ env.VCPKG_TOOL_SHA }}
+
+      - name: Check out vcpkg-tool
+        if: steps.tool-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/vcpkg-tool
+          ref: ${{ env.VCPKG_TOOL_SHA }}
+          path: vcpkg-tool
+
+      - name: Build vcpkg-tool
+        if: steps.tool-cache.outputs.cache-hit != 'true'
+        run: |
+          cmake \
+            -S vcpkg-tool \
+            -B vcpkg-tool-build \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF \
+            -DVCPKG_DISABLE_METRICS=ON \
+            -DVCPKG_EMBED_GIT_SHA=ON
+          cmake --build vcpkg-tool-build --target vcpkg --parallel 2
+          mkdir -p .cache/vcpkg-tool
+          install -m 0755 vcpkg-tool-build/vcpkg .cache/vcpkg-tool/vcpkg
+
+      - name: Install custom vcpkg-tool
+        run: |
+          mkdir -p evidence
+          install -m 0755 .cache/vcpkg-tool/vcpkg "$VCPKG_ROOT/vcpkg"
+          "$VCPKG_ROOT/vcpkg" version | tee evidence/vcpkg-version.txt
+          grep -F "${VCPKG_TOOL_SHA:0:12}" evidence/vcpkg-version.txt
+
+      - name: Install ports and submit dependency snapshot
+        run: |
+          set -o pipefail
+          "$VCPKG_ROOT/vcpkg" install \
+            --triplet x64-linux \
+            --x-install-root="$GITHUB_WORKSPACE/vcpkg_installed" \
+            --debug 2>&1 | tee evidence/vcpkg-debug.log
+
+      - name: Verify emitted component data
+        run: |
+          python3 scripts/verify-component-data.py \
+            --manifest vcpkg.json \
+            --debug-log evidence/vcpkg-debug.log \
+            --installed-root vcpkg_installed \
+            --triplet x64-linux \
+            --snapshot-output evidence/dependency-snapshot.json \
+            --spdx-output evidence/spdx
+
+      - name: Upload component-data evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vcpkg-component-data-${{ github.run_id }}
+          path: evidence
+          if-no-files-found: warn
